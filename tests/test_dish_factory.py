@@ -106,3 +106,64 @@ def test_dish_equality():
 
     assert p1 == p2
     assert p1 != p3
+
+
+def test_db_repository_add_and_get_by_id(tmp_path):
+    db_path = tmp_path / "orders.db"
+    repo = DBRepository(db_path=str(db_path))
+
+    order = Order(table_number=5, dishes=[Pizza("Тест", 200, 0), Drink("Сок", 100)])
+    order_id = repo.add(order)
+
+    assert order_id == 1
+    saved = repo.get_by_id(order_id)
+    assert saved is not None
+    assert saved["table_number"] == 5
+    assert saved["status"] == "Создан"
+    assert len(saved["dishes"]) == 2
+    assert saved["dishes"][0]["name"] == "Pizza Тест"
+    assert saved["total"] == 300
+
+
+def test_db_repository_get_all_joins_dishes(tmp_path):
+    db_path = tmp_path / "orders.db"
+    repo = DBRepository(db_path=str(db_path))
+
+    repo.add(Order(table_number=1, dishes=[Pizza("A", 100, 0)]))
+    repo.add(Order(table_number=2, dishes=[Burger("B", 200, 0), Drink("C", 50)]))
+
+    rows = repo.get_all()
+    assert len(rows) == 3
+    assert {r["table_number"] for r in rows} == {1, 2}
+    assert all("dish_name" in r and "dish_price" in r for r in rows)
+
+
+def test_db_repository_get_by_id_missing(tmp_path):
+    repo = DBRepository(db_path=str(tmp_path / "orders.db"))
+    assert repo.get_by_id(999) is None
+
+
+def test_db_repository_persists_across_instances(tmp_path):
+    db_path = str(tmp_path / "orders.db")
+    repo1 = DBRepository(db_path=db_path)
+    order_id = repo1.add(Order(table_number=7, dishes=[Salad()]))
+    del repo1
+
+    repo2 = DBRepository(db_path=db_path)
+    saved = repo2.get_by_id(order_id)
+    assert saved["table_number"] == 7
+    assert saved["dishes"][0]["name"] == "Salad"
+
+
+def test_order_service_with_db_repository(tmp_path):
+    repo = DBRepository(db_path=str(tmp_path / "orders.db"))
+    service = OrderService(repo)
+    factory = DishFactory()
+
+    d1 = factory.create_dish(Pizza, "Карбонара", 1000, 20)
+    d2 = factory.create_dish(Burger, "Чиз", 400, 0)
+    order_id = service.create_order(table=10, dishes=[d1, d2])
+
+    saved = service.repo.get_by_id(order_id)
+    assert saved["table_number"] == 10
+    assert saved["total"] == 1200

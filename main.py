@@ -1,6 +1,7 @@
 import abc
 import json
 import os
+import sqlite3
 
 class Dish(abc.ABC):
     @abc.abstractmethod
@@ -230,6 +231,77 @@ class FileOrderRepository(OrderRepository):
     def get_by_id(self, order_id):
         data = self._load()
         return next((o for o in data if o['id'] == order_id), None)
+
+class DBRepository(OrderRepository):
+    def __init__(self, db_path=":memory:"):
+        self.connection = sqlite3.connect(db_path)
+        self.connection.row_factory = sqlite3.Row
+        self.create_table()
+
+    def __del__(self):
+        try:
+            self.connection.close()
+        except Exception:
+            pass
+
+    def create_table(self):
+        cursor = self.connection.cursor()
+        cursor.execute('''CREATE TABLE IF NOT EXISTS "ORDER" (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            table_number INTEGER NOT NULL,
+            status TEXT NOT NULL
+        )''')
+        cursor.execute('''CREATE TABLE IF NOT EXISTS DISH (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            price INTEGER NOT NULL,
+            order_id INTEGER NOT NULL,
+            FOREIGN KEY(order_id) REFERENCES "ORDER"(id)
+        )''')
+        self.connection.commit()
+
+    def add(self, order):
+        cursor = self.connection.cursor()
+        cursor.execute(
+            'INSERT INTO "ORDER" (table_number, status) VALUES (?, ?)',
+            (order.table_number, order.status)
+        )
+        order.id = cursor.lastrowid
+        dishes = [(d.get_name(), d.get_price(), order.id) for d in order.dishes]
+        cursor.executemany(
+            'INSERT INTO DISH (name, price, order_id) VALUES (?, ?, ?)',
+            dishes
+        )
+        self.connection.commit()
+        return order.id
+
+    def get_all(self):
+        cursor = self.connection.cursor()
+        cursor.execute('''SELECT o.id, o.table_number, o.status,
+                                 d.name AS dish_name, d.price AS dish_price
+                          FROM "ORDER" o
+                          LEFT JOIN DISH d ON d.order_id = o.id
+                          ORDER BY o.id''')
+        return [dict(row) for row in cursor.fetchall()]
+
+    def get_by_id(self, order_id):
+        cursor = self.connection.cursor()
+        cursor.execute(
+            'SELECT id, table_number, status FROM "ORDER" WHERE id = ?',
+            (order_id,)
+        )
+        row = cursor.fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        cursor.execute(
+            'SELECT name, price FROM DISH WHERE order_id = ? ORDER BY id',
+            (order_id,)
+        )
+        result['dishes'] = [dict(d) for d in cursor.fetchall()]
+        result['total'] = sum(d['price'] for d in result['dishes'])
+        return result
+
 
 class OrderService:
     def __init__(self, repository: OrderRepository):
